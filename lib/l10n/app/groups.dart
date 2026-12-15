@@ -14,6 +14,8 @@ class GroupsAppMessages {
     required this.favourite,
     required this.unfavourite,
     required this.writePost,
+    required this.previousSections,
+    required this.nextSections,
     required this.mapAttribution,
     required this.zoomIn,
     required this.zoomOut,
@@ -26,6 +28,8 @@ class GroupsAppMessages {
   final String favourite;
   final String unfavourite;
   final String writePost;
+  final String previousSections;
+  final String nextSections;
   final String mapAttribution;
   final String zoomIn;
   final String zoomOut;
@@ -38,6 +42,8 @@ class GroupsAppMessages {
     favourite: 'Føj til favoritter',
     unfavourite: 'Fjern fra favoritter',
     writePost: 'Skriv et opslag',
+    previousSections: 'Vis forrige sektioner',
+    nextSections: 'Vis næste sektioner',
     mapAttribution: '© OpenStreetMap',
     zoomIn: 'Zoom ind',
     zoomOut: 'Zoom ud',
@@ -51,6 +57,8 @@ class GroupsAppMessages {
     favourite: 'Add to favourites',
     unfavourite: 'Remove from favourites',
     writePost: 'Write a post',
+    previousSections: 'Show previous sections',
+    nextSections: 'Show next sections',
     mapAttribution: '© OpenStreetMap',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',

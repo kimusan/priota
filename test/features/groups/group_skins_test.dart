@@ -3,10 +3,14 @@
 // member counts, the group page's header on a panel and its posts on
 // panels.
 
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:priota/features/groups/group_emojis_screen.dart';
+import 'package:priota/features/groups/group_frame.dart';
 import 'package:priota/features/groups/group_screen.dart';
 import 'package:priota/features/groups/groups_screen.dart';
 import 'package:priota/features/groups/my_groups_screen.dart';
@@ -17,7 +21,7 @@ import 'package:priota/ui/post_card.dart';
 import '../../ui/skin_harness.dart';
 import 'helpers.dart';
 
-http.Client groupsApi() => fakeApi([], (req, path) {
+http.Client groupsApi({bool allSections = false}) => fakeApi([], (req, path) {
   final q = req.url.queryParameters;
   if (path == '/groups/naboer' && req.method == 'GET') {
     return ok(
@@ -25,6 +29,8 @@ http.Client groupsApi() => fakeApi([], (req, path) {
         status: 'active',
         members: 248,
         can: groupCan(post: true, leave: true, invite: true),
+        subGroupCount: allSections ? 1 : 0,
+        customEmojiCount: allSections ? 1 : 0,
       ),
     );
   }
@@ -33,6 +39,9 @@ http.Client groupsApi() => fakeApi([], (req, path) {
       postJson(1, title: 'Første opslag'),
       postJson(2, title: 'Andet opslag'),
     ]);
+  }
+  if (allSections && path == '/groups/naboer/chat') {
+    return ok({'conversationId': 42});
   }
   if (path == '/groups/naboer/members') {
     return list([
@@ -131,5 +140,95 @@ void main() {
         );
       });
     }
+
+    testWidgets('group section chevrons work in ${skin.id}', (tester) async {
+      final routes = <String>[];
+      await pumpSkinned(
+        tester,
+        GroupFrame(
+          slug: 'naboer',
+          tab: GroupTab.discussion,
+          builder: (_, _, header) => ListView(children: [header]),
+        ),
+        skin: skin,
+        size: testedSizes.first,
+        client: groupsApi(allSections: true),
+        pushed: routes,
+      );
+      await settle(tester);
+
+      Finder arrow(String tooltip) => find.byWidgetPredicate(
+        (widget) => widget is IconButton && widget.tooltip == tooltip,
+      );
+      final previous = arrow('Vis forrige sektioner');
+      final next = arrow('Vis næste sektioner');
+      final chat = find.widgetWithText(ActionChip, 'Chat');
+
+      Future<void> scrollToEnd() async {
+        for (var i = 0; i < 8; i++) {
+          if (tester.widget<IconButton>(next).onPressed == null) break;
+          await tester.tap(next);
+          await settle(tester);
+        }
+      }
+
+      expect(tester.widget<IconButton>(previous).onPressed, isNull);
+      expect(chat.hitTestable(), findsNothing);
+      await scrollToEnd();
+      expect(tester.widget<IconButton>(next).onPressed, isNull);
+      expect(chat.hitTestable(), findsOneWidget);
+
+      await tester.tap(previous);
+      await settle(tester);
+      expect(tester.widget<IconButton>(next).onPressed, isNotNull);
+      expect(chat.hitTestable(), findsNothing);
+
+      tester.view.physicalSize = const Size(1600, 900);
+      await settle(tester);
+      expect(previous, findsNothing);
+      expect(next, findsNothing);
+      expect(chat.hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = testedSizes.first;
+      await settle(tester);
+      expect(chat.hitTestable(), findsNothing);
+      final strip = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.horizontal,
+      );
+      await tester.drag(
+        strip,
+        const Offset(-150, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await settle(tester);
+      expect(tester.widget<IconButton>(previous).onPressed, isNotNull);
+
+      await scrollToEnd();
+      await tester.tap(chat);
+      await settle(tester);
+      expect(routes, contains('/beskeder/42'));
+    });
+
+    testWidgets('the selected group section is visible in ${skin.id}', (
+      tester,
+    ) async {
+      await pumpSkinned(
+        tester,
+        const GroupEmojisScreen(slug: 'naboer'),
+        skin: skin,
+        size: testedSizes.first,
+        client: groupsApi(allSections: true),
+      );
+      await settle(tester);
+
+      final selected = find.widgetWithText(ChoiceChip, 'Emojis').hitTestable();
+      expect(tester.widget<ChoiceChip>(selected).selected, isTrue);
+      expect(
+        find.widgetWithText(ChoiceChip, 'Opslag').hitTestable(),
+        findsNothing,
+      );
+    });
   }
 }

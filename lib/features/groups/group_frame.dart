@@ -3,6 +3,8 @@
 // load", marks it visited, and gives each tab page the header (cover, name,
 // buttons, faces, tabs) to put at the top of its scroll view.
 
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
@@ -450,6 +452,12 @@ class _GroupHeaderState extends State<GroupHeader> {
         ],
       ),
     );
+    final tabs = _GroupSectionStrip(
+      key: ValueKey(g.slug),
+      group: g,
+      selected: widget.tab,
+      chatId: widget.chatId,
+    );
     if (studio) {
       // The studio skins: cover and details on one panel, the tabs under
       // it, no divider.
@@ -466,7 +474,7 @@ class _GroupHeaderState extends State<GroupHeader> {
               ),
             ),
           ),
-          _tabsRow(context),
+          tabs,
           const SizedBox(height: 8),
         ],
       );
@@ -478,7 +486,7 @@ class _GroupHeaderState extends State<GroupHeader> {
         cover,
         info,
         const SizedBox(height: 8),
-        _tabsRow(context),
+        tabs,
         const Divider(height: 1),
       ],
     );
@@ -677,28 +685,136 @@ class _GroupHeaderState extends State<GroupHeader> {
       ),
     );
   }
+}
 
-  Widget _tabsRow(BuildContext context) {
+class _GroupSectionStrip extends StatefulWidget {
+  const _GroupSectionStrip({
+    super.key,
+    required this.group,
+    required this.selected,
+    required this.chatId,
+  });
+
+  final Group group;
+  final GroupTab selected;
+  final int? chatId;
+
+  @override
+  State<_GroupSectionStrip> createState() => _GroupSectionStripState();
+}
+
+class _GroupSectionStripState extends State<_GroupSectionStrip> {
+  static const _edgeTolerance = 0.5;
+
+  final _scroll = ScrollController(keepScrollOffset: false);
+  final _selectedKey = GlobalKey();
+  bool _hasOverflow = false;
+
+  @override
+  void didUpdateWidget(_GroupSectionStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected != oldWidget.selected) _revealSelection();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _revealSelection() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final selected = _selectedKey.currentContext?.findRenderObject();
+      if (mounted && _scroll.hasClients && selected != null) {
+        _scroll.position.ensureVisible(selected, alignment: 0.5);
+      }
+    });
+  }
+
+  void _updateOverflow(ScrollMetrics metrics, double stripWidth) {
+    // Measure against the full strip so the buttons disappear once the chips
+    // can fit without them.
+    final contentWidth = metrics.viewportDimension + metrics.maxScrollExtent;
+    final hasOverflow = contentWidth > stripWidth + _edgeTolerance;
+    final startedOverflowing = hasOverflow && !_hasOverflow;
+    if (_hasOverflow || hasOverflow) {
+      setState(() => _hasOverflow = hasOverflow);
+    }
+    if (startedOverflowing) _revealSelection();
+  }
+
+  void _scrollSections(bool forward) {
+    final position = _scroll.position;
+    final step = position.viewportDimension * 0.8;
+    final target = (position.pixels + (forward ? step : -step)).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(target);
+    } else {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  Widget _scrollButton({required bool forward, required String tooltip}) {
+    final style = IconButton.styleFrom(
+      shape: Theme.of(context).chipTheme.shape,
+    );
+    return ListenableBuilder(
+      listenable: _scroll,
+      builder: (context, child) {
+        final position = _scroll.hasClients ? _scroll.position : null;
+        final remaining = forward
+            ? position?.extentAfter
+            : position?.extentBefore;
+        return IconButton.filledTonal(
+          tooltip: tooltip,
+          style: style,
+          onPressed: (remaining ?? 0) > _edgeTolerance
+              ? () => _scrollSections(forward)
+              : null,
+          icon: child!,
+        );
+      },
+      child: Icon(forward ? Icons.navigate_next : Icons.navigate_before),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final m = CGroupHeaderMessages.of(context);
-    final tabs = groupTabs(g);
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Semantics(
-        label: m.groupPages,
-        container: true,
+    final app = GroupsAppMessages.of(context);
+    final group = widget.group;
+    final behavior = ScrollConfiguration.of(context);
+    final sections = ScrollConfiguration(
+      behavior: behavior.copyWith(
+        scrollbars: false,
+        dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+      ),
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            for (final t in tabs)
+            for (final tab in groupTabs(group))
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: ChoiceChip(
-                  label: Text(t.label(context)),
-                  selected: t == widget.tab,
-                  // The studio skins show the current tab lit, not greyed.
-                  onSelected: t == widget.tab
+                  key: tab == widget.selected ? _selectedKey : null,
+                  label: Text(tab.label(context)),
+                  selected: tab == widget.selected,
+                  // Keep the selected chip lit in studio skins.
+                  onSelected: tab == widget.selected
                       ? (context.skin.isClassic ? null : (_) {})
-                      : (_) => context.replace(t.location(g.slug), extra: g),
+                      : (_) => context.replace(
+                          tab.location(group.slug),
+                          extra: group,
+                        ),
                 ),
               ),
             if (widget.chatId != null)
@@ -711,6 +827,38 @@ class _GroupHeaderState extends State<GroupHeader> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+    return Semantics(
+      label: m.groupPages,
+      container: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              if (_hasOverflow)
+                _scrollButton(forward: false, tooltip: app.previousSections),
+              Expanded(
+                key: const ValueKey('group-sections'),
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (notification) {
+                    if (notification.depth == 0) {
+                      _updateOverflow(
+                        notification.metrics,
+                        constraints.maxWidth,
+                      );
+                    }
+                    return false;
+                  },
+                  child: sections,
+                ),
+              ),
+              if (_hasOverflow)
+                _scrollButton(forward: true, tooltip: app.nextSections),
+            ],
+          ),
         ),
       ),
     );
